@@ -1,0 +1,8 @@
+{
+  "name": "UniVerse",
+  "description": "Global University, Field of Study, and AI Admissions Intelligence platform with unfiltered real campus conditions, career scope rankings, and personalized essay coaching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
