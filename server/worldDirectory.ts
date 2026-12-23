@@ -1,6 +1,4 @@
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import worldUniversitiesJson from '../data/world_universities.json';
 import { INITIAL_UNIVERSITIES } from '../src/data/universities';
 import { GLOBAL_DIRECTORY_UNIVERSITIES } from '../src/data/globalDirectory';
 import { resolveCampusImageUrl } from '../src/utils/campusImage';
@@ -9,9 +7,6 @@ import {
   resolveOfficialWebsiteUrl,
 } from '../src/utils/officialLinks';
 import type { RegionName, ScholarshipTier, UniversityProfile } from '../src/types/universe';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 type CompactWorldRow = [string, string, string, string]; // [name, country, stateProvince, webUrl]
 
@@ -277,15 +272,11 @@ function buildDirectoryStore() {
     }
   }
 
-  // Load compact 10,253+ world universities JSON
-  const dataPath = path.resolve(__dirname, '../data/world_universities.json');
-  let worldRows: CompactWorldRow[] = [];
-  try {
-    const raw = fs.readFileSync(dataPath, 'utf8');
-    worldRows = JSON.parse(raw) as CompactWorldRow[];
-  } catch (err) {
-    console.warn('Could not load data/world_universities.json:', err);
-  }
+  // Import the complete dataset at build time. This works in both the
+  // local Node development server and Cloudflare Pages Functions, where
+  // Node filesystem reads are unavailable and the deployed filesystem is
+  // not a persistent data store.
+  const worldRows = worldUniversitiesJson as CompactWorldRow[];
 
   // Map normalized curated names -> curated index to attach official websites & avoid duplicate entries
   const curatedByCountryAndNorm = new Map<string, UniversityProfile>();
