@@ -25,6 +25,15 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const worldJsonSrc = path.resolve(__dirname, 'data/world_universities.json');
+          const worldJsonDestDir = path.resolve(distDir, 'data');
+          if (fs.existsSync(distDir) && fs.existsSync(worldJsonSrc)) {
+            fs.mkdirSync(worldJsonDestDir, {recursive: true});
+            fs.copyFileSync(
+              worldJsonSrc,
+              path.resolve(worldJsonDestDir, 'world_universities.json')
+            );
+          }
         },
       },
     ],

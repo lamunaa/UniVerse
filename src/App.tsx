@@ -18,6 +18,12 @@ import {
   getAllSavedDeadlineAlerts,
   type ResolvedDeadlineAlert,
 } from './utils/deadlines';
+import {
+  isJsonResponse,
+  isServerSearchApiAvailable,
+  markServerSearchApiUnavailable,
+  searchClientWorldDirectory,
+} from './utils/clientWorldDirectory';
 import type {
   AcademicField,
   ActiveTab,
@@ -106,10 +112,27 @@ export default function App() {
     const queryTerm = sharedName || sharedId || '';
     if (!queryTerm) return;
 
-    fetch(`/api/universities/search?q=${encodeURIComponent(queryTerm)}&limit=10`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!Array.isArray(data?.universities) || data.universities.length === 0) return;
+    const resolveSharedUniversity = async () => {
+      try {
+        let data: { universities?: UniversityProfile[] } | null = null;
+        if (isServerSearchApiAvailable()) {
+          try {
+            const res = await fetch(
+              `/api/universities/search?q=${encodeURIComponent(queryTerm)}&limit=10`
+            );
+            if (res.ok && isJsonResponse(res)) {
+              data = await res.json();
+            } else {
+              markServerSearchApiUnavailable();
+            }
+          } catch {
+            markServerSearchApiUnavailable();
+          }
+        }
+        if (!data || !Array.isArray(data.universities)) {
+          data = await searchClientWorldDirectory({ q: queryTerm, limit: 10 });
+        }
+        if (!data || !Array.isArray(data.universities) || data.universities.length === 0) return;
         const found =
           (sharedId &&
             data.universities.find((u: UniversityProfile) => u.id === sharedId)) ||
@@ -118,10 +141,12 @@ export default function App() {
           setSelectedUniversity(found);
           setActiveTab('universities');
         }
-      })
-      .catch(() => {
+      } catch {
         // ignore network error on deep link lookup
-      });
+      }
+    };
+
+    void resolveSharedUniversity();
   }, []);
 
   useEffect(() => {

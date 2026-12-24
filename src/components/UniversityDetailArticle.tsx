@@ -34,6 +34,11 @@ import {
   resolveOfficialWebsiteUrl,
   resolveSingleScholarshipUrl,
 } from '../utils/officialLinks';
+import {
+  isJsonResponse,
+  isServerPhotoApiAvailable,
+  markServerPhotoApiUnavailable,
+} from '../utils/clientWorldDirectory';
 import { AdSlot } from './AdSlot';
 import { GroundedSourcesList } from './GroundedSourcesList';
 
@@ -96,6 +101,7 @@ export const UniversityVisualHeader: React.FC<{
   useEffect(() => {
     if (!isVisible) return;
     if (CLIENT_PHOTO_CACHE.has(university.id)) return;
+    if (!isServerPhotoApiAvailable()) return;
 
     const controller = new AbortController();
     const params = new URLSearchParams({
@@ -108,7 +114,13 @@ export const UniversityVisualHeader: React.FC<{
     }
 
     fetch(`/api/university/photo?${params.toString()}`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
+      .then(async (res) => {
+        if (!res.ok || !isJsonResponse(res)) {
+          markServerPhotoApiUnavailable();
+          return null;
+        }
+        return res.json();
+      })
       .then((data) => {
         if (controller.signal.aborted || !data) return;
         const resolved = typeof data.imageUrl === 'string' && data.imageUrl.trim() ? data.imageUrl : null;

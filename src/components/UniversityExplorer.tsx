@@ -16,6 +16,13 @@ import {
   resolveOfficialScholarshipPageUrl,
   resolveOfficialWebsiteUrl,
 } from '../utils/officialLinks';
+import {
+  isJsonResponse,
+  isServerSearchApiAvailable,
+  markServerSearchApiAvailable,
+  markServerSearchApiUnavailable,
+  searchClientWorldDirectory,
+} from '../utils/clientWorldDirectory';
 import { AdSlot } from './AdSlot';
 import { UniversityDetailArticle, UniversityVisualHeader } from './UniversityDetailArticle';
 
@@ -71,48 +78,86 @@ export const UniversityExplorer: React.FC<UniversityExplorerProps> = ({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Fetch matching slice (first 12) from server whenever query or filters change
+  // Fetch matching slice (first 12) from server, or seamlessly fall back to static /data/world_universities.json on Cloudflare Pages
   useEffect(() => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const params = new URLSearchParams({
+    const queryParams = {
       q: debouncedQuery.trim(),
       country: countryFilter,
       budget: budgetFilter,
       scholarship: scholarshipFilter,
-      offset: '0',
-      limit: String(PAGE_SIZE),
-    });
+      offset: 0,
+      limit: PAGE_SIZE,
+    };
 
-    setIsSearching(true);
-    fetch(`/api/universities/search?${params.toString()}`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Search failed'))))
-      .then((data) => {
+    const applyResult = (data: {
+      universities?: UniversityProfile[];
+      total?: number;
+      totalDirectoryCount?: number;
+      countries?: string[];
+    }) => {
+      if (Array.isArray(data?.universities)) {
+        setServerUniversities(data.universities);
+      }
+      if (typeof data?.total === 'number') {
+        setServerTotal(data.total);
+      }
+      if (typeof data?.totalDirectoryCount === 'number') {
+        setTotalDirectoryCount(data.totalDirectoryCount);
+      }
+      if (Array.isArray(data?.countries)) {
+        setServerCountries(data.countries);
+      }
+    };
+
+    const runSearch = async () => {
+      setIsSearching(true);
+      try {
+        if (isServerSearchApiAvailable()) {
+          const params = new URLSearchParams({
+            q: queryParams.q,
+            country: queryParams.country,
+            budget: queryParams.budget,
+            scholarship: queryParams.scholarship,
+            offset: String(queryParams.offset),
+            limit: String(queryParams.limit),
+          });
+          try {
+            const res = await fetch(`/api/universities/search?${params.toString()}`, {
+              signal: controller.signal,
+            });
+            if (res.ok && isJsonResponse(res)) {
+              const data = await res.json();
+              if (controller.signal.aborted) return;
+              if (Array.isArray(data?.universities)) {
+                markServerSearchApiAvailable();
+                applyResult(data);
+                return;
+              }
+            }
+            markServerSearchApiUnavailable();
+          } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') return;
+            markServerSearchApiUnavailable();
+          }
+        }
+
+        const clientResult = await searchClientWorldDirectory(queryParams);
         if (controller.signal.aborted) return;
-        if (Array.isArray(data?.universities)) {
-          setServerUniversities(data.universities);
+        if (clientResult) {
+          applyResult(clientResult);
         }
-        if (typeof data?.total === 'number') {
-          setServerTotal(data.total);
-        }
-        if (typeof data?.totalDirectoryCount === 'number') {
-          setTotalDirectoryCount(data.totalDirectoryCount);
-        }
-        if (Array.isArray(data?.countries)) {
-          setServerCountries(data.countries);
-        }
-      })
-      .catch((err) => {
-        if (err instanceof Error && err.name === 'AbortError') return;
-        // Fallback gracefully to local curated universities if network temporarily unavailable
-      })
-      .finally(() => {
+      } finally {
         if (!controller.signal.aborted) {
           setIsSearching(false);
         }
-      });
+      }
+    };
+
+    void runSearch();
 
     return () => controller.abort();
   }, [debouncedQuery, countryFilter, budgetFilter, scholarshipFilter]);
@@ -164,31 +209,62 @@ export const UniversityExplorer: React.FC<UniversityExplorerProps> = ({
     if (isLoadingMore || displayedUniversities.length >= totalMatching) return;
     setIsLoadingMore(true);
 
+    const queryParams = {
+      q: debouncedQuery.trim(),
+      country: countryFilter,
+      budget: budgetFilter,
+      scholarship: scholarshipFilter,
+      offset: displayedUniversities.length,
+      limit: PAGE_SIZE,
+    };
+
+    const appendResult = (data: {
+      universities?: UniversityProfile[];
+      total?: number;
+    }) => {
+      if (Array.isArray(data?.universities)) {
+        setServerUniversities((prev) => {
+          const current = prev ?? localFallbackMatches.slice(0, PAGE_SIZE);
+          const seenIds = new Set(current.map((u) => u.id));
+          const next = (data.universities as UniversityProfile[]).filter(
+            (u) => !seenIds.has(u.id)
+          );
+          return [...current, ...next];
+        });
+      }
+      if (typeof data?.total === 'number') {
+        setServerTotal(data.total);
+      }
+    };
+
     try {
-      const params = new URLSearchParams({
-        q: debouncedQuery.trim(),
-        country: countryFilter,
-        budget: budgetFilter,
-        scholarship: scholarshipFilter,
-        offset: String(displayedUniversities.length),
-        limit: String(PAGE_SIZE),
-      });
-      const res = await fetch(`/api/universities/search?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.universities)) {
-          setServerUniversities((prev) => {
-            const current = prev ?? localFallbackMatches.slice(0, PAGE_SIZE);
-            const seenIds = new Set(current.map((u) => u.id));
-            const next = (data.universities as UniversityProfile[]).filter(
-              (u) => !seenIds.has(u.id)
-            );
-            return [...current, ...next];
-          });
+      if (isServerSearchApiAvailable()) {
+        const params = new URLSearchParams({
+          q: queryParams.q,
+          country: queryParams.country,
+          budget: queryParams.budget,
+          scholarship: queryParams.scholarship,
+          offset: String(queryParams.offset),
+          limit: String(queryParams.limit),
+        });
+        try {
+          const res = await fetch(`/api/universities/search?${params.toString()}`);
+          if (res.ok && isJsonResponse(res)) {
+            const data = await res.json();
+            if (Array.isArray(data?.universities)) {
+              appendResult(data);
+              return;
+            }
+          }
+          markServerSearchApiUnavailable();
+        } catch {
+          markServerSearchApiUnavailable();
         }
-        if (typeof data?.total === 'number') {
-          setServerTotal(data.total);
-        }
+      }
+
+      const clientResult = await searchClientWorldDirectory(queryParams);
+      if (clientResult) {
+        appendResult(clientResult);
       }
     } catch {
       // ignore transient errors on load more
